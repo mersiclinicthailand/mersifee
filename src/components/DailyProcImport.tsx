@@ -12,7 +12,7 @@
  * ==========================================================================*/
 import { useEffect, useMemo, useState } from 'react';
 import { api, type ImportHistRow, type Workspace } from '../lib/api';
-import { checkHeader, isDoctorName, parseProcFile, toProcPayload, type ProcParsed } from '../lib/parse';
+import { checkHeader, parseProcFile, toProcPayload, type ProcParsed } from '../lib/parse';
 import { docNick, suggestDoctor } from '../lib/names';
 import { fmtMoney, toIsoDate, toThaiDate } from '../lib/core';
 import { Card, Money, Note } from './ui';
@@ -40,17 +40,29 @@ export default function DailyProcImport(
     (ws?.aliases || []).forEach((a) => { m[a.alias] = a.licNo; });
     return m;
   }, [ws]);
-  const payload = useMemo(() => (proc ? toProcPayload(proc, aliasMap) : null), [proc, aliasMap]);
-  const registry = useMemo(() => (ws?.doctors || []).filter((d) => d.licNo)
-    .map((d) => ({ licNo: d.licNo!, fullName: d.fullName || '', nickName: d.nickName || '' })), [ws]);
+  /* ทะเบียนแพทย์ทั้งหมด — ใช้จับคู่ชื่อที่ยังไม่เคยยืนยัน (อ่านไม่ได้ → ใช้เฉพาะแพทย์ในรอบนี้) */
+  const [allDocs, setAllDocs] = useState<{ licNo: string; fullName: string; nickName: string }[] | null>(null);
+  useEffect(() => {
+    api.listDoctors()
+      .then((d) => setAllDocs(((d || []) as { lic_no: string; full_name: string; nick_name: string }[])
+        .filter((x) => x.lic_no)
+        .map((x) => ({ licNo: x.lic_no, fullName: x.full_name || '', nickName: x.nick_name || '' }))))
+      .catch(() => setAllDocs([]));
+  }, []);
+  const registry = useMemo(() => {
+    const own = (ws?.doctors || []).filter((d) => d.licNo)
+      .map((d) => ({ licNo: d.licNo!, fullName: d.fullName || '', nickName: d.nickName || '' }));
+    return allDocs && allDocs.length ? allDocs : own;
+  }, [ws, allDocs]);
+  const payload = useMemo(() => (proc ? toProcPayload(proc, aliasMap, registry) : null), [proc, aliasMap, registry]);
 
   /** ช่วงวันที่ของไฟล์ (เฉพาะแถวแพทย์) */
   const range = useMemo(() => {
-    if (!proc) return null;
-    const ds = proc.rows.filter((r) => isDoctorName(r.emp)).map((r) => toIsoDate(r.billDate)).filter(Boolean).sort();
+    if (!payload) return null;
+    const ds = (payload.rows as { billDate: string }[]).map((r) => toIsoDate(r.billDate)).filter(Boolean).sort();
     if (!ds.length) return null;
     return { from: ds[0], to: ds[ds.length - 1], days: new Set(ds).size };
-  }, [proc]);
+  }, [payload]);
   const wrongMonth = range && (range.from.slice(0, 7) !== ym || range.to.slice(0, 7) !== ym);
 
   /** สรุปรายแพทย์ในไฟล์ */
@@ -59,12 +71,12 @@ export default function DailyProcImport(
     const m = new Map<string, { name: string; n: number; sum: number; matched: boolean }>();
     (payload.rows as { licNo: string; empRaw: string; fee: number }[]).forEach((r) => {
       const k = r.licNo || r.empRaw;
-      const d = (ws?.doctors || []).find((x) => x.licNo === r.licNo);
+      const d = registry.find((x) => x.licNo === r.licNo);
       const cur = m.get(k) || { name: d ? (docNick(d.nickName) || d.fullName || r.licNo) : r.empRaw, n: 0, sum: 0, matched: !!r.licNo };
       cur.n += 1; cur.sum += r.fee; m.set(k, cur);
     });
     return [...m.values()].sort((a, b) => b.sum - a.sum);
-  }, [payload, ws]);
+  }, [payload, registry]);
 
   async function pick(f: File | null) {
     if (!f) return;

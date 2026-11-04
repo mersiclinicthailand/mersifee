@@ -88,11 +88,12 @@ export default function Import({ scope }: { scope: Scope }) {
   }, [ws]);
 
   const payload = useMemo(
-    () => (proc ? toProcPayload(proc, aliasMap) : null),
-    [proc, aliasMap],
+    () => (proc ? toProcPayload(proc, aliasMap, registry) : null),
+    [proc, aliasMap, registry],
   );
 
-  const docRows = proc ? proc.rows.filter((r) => isDoctorName(r.emp)) : [];
+  // แถวแพทย์ = ตามผลจับคู่จริง (รวมชื่อที่ไม่มีคำนำหน้าแต่ตรงกับทะเบียนแพทย์)
+  const docRows = payload ? payload.rows : [];
 
   /* ช่วงวันที่จริงในไฟล์ (เฉพาะแถวแพทย์) */
   const fileRange = useMemo(() => {

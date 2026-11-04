@@ -2,6 +2,7 @@
  * parse.ts — อ่านไฟล์ Excel ในเบราว์เซอร์ (ไฟล์ต้นฉบับไม่ถูกอัปโหลดขึ้นเซิร์ฟเวอร์)
  * พอร์ตจากตัวอ่านเดิมใน Index.html ให้ได้ผลเท่าเดิมทุกกรณี
  * ==========================================================================*/
+import { suggestDoctor, type DocLite } from './names';
 import { cellStr, toIsoDate, toMinutes, minutesToHHMM, num, hash, TH_MONTHS, ymThai, pad2, TH_MONTHS_FULL } from './core';
 
 export interface ProcParsed {
@@ -39,7 +40,7 @@ const timeOf = (v: unknown): string => {
 
 /** ชื่อที่นับเข้ายอดแพทย์: ขึ้นต้นด้วยคำนำหน้าแพทย์ (ยอมให้เว้นวรรคหน้าจุด "นพ .")
  *  หรือมีชื่อเล่น "(หมอ…)" — บางสาขาพิมพ์ "วรปรียา(หมอเม) ขำปลอด" ไม่มี พญ. นำหน้า */
-export const DOCTOR_PREFIX = /^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)\s*\./;
+export const DOCTOR_PREFIX = /^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)(\s*\.|\s)/;
 export const isDoctorName = (s: string) => {
   const t = ('' + s).trim();
   return DOCTOR_PREFIX.test(t) || /^หมอ|\(\s*หมอ/.test(t);
@@ -54,7 +55,7 @@ const compactName = (s: string) => s.replace(/\s+/g, '');
 /** เหลือแค่ชื่อจริง+นามสกุล — ตัดคำนำหน้า ชื่อเล่นในวงเล็บ และช่องว่าง
  *  "วรปรียา(หมอเม) ขำปลอด" = "พญ.วรปรียา (หมอเม) ขำปลอด" = "พญ.วรปรียา ขำปลอด" */
 const coreName = (s: string) => s
-  .replace(/^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)\s*\.\s*/, '')
+  .replace(/^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)(\s*\.\s*|\s+)/, '')
   .replace(/\([^)]*\)/g, '')
   .replace(/\s+/g, '');
 
@@ -141,9 +142,12 @@ export function checkHeader(header: string, branchNameTh: string, ym: string):
   return { ok: true };
 }
 
-/** แปลงแถวที่อ่านได้เป็นรูปแบบที่ส่งเข้าฐานข้อมูล พร้อมจับคู่ชื่อกับทะเบียน */
+/** แปลงแถวที่อ่านได้เป็นรูปแบบที่ส่งเข้าฐานข้อมูล พร้อมจับคู่ชื่อกับทะเบียน
+ *  ลำดับ: ชื่อที่ยืนยันไว้ (ตรงตัว → ตัดช่องว่าง → เฉพาะชื่อ+สกุล)
+ *       → ทะเบียนแพทย์ (ชื่อจริงตรง + นามสกุลหรือชื่อเล่นตรง = STRONG เท่านั้น ไม่เดา)
+ *  ไฟล์ MCS ไม่มีเลข ว. จึงต้องจับคู่จากชื่อ — แต่ไม่ขึ้นกับจุด/ช่องว่าง/วงเล็บอีกต่อไป */
 export function toProcPayload(
-  parsed: ProcParsed, aliasMap: Record<string, string>,
+  parsed: ProcParsed, aliasMap: Record<string, string>, registry?: DocLite[] | null,
 ) {
   const rows: Record<string, unknown>[] = [];
   const unmatchedMap: Record<string, { name: string; count: number; sum: number }> = {};
@@ -162,17 +166,31 @@ export function toProcPayload(
     put(coreMap, coreName(normEmp(a)), lic);
   });
 
+  // ผลจับคู่กับทะเบียนแพทย์ต่อชื่อ (คิดครั้งเดียวต่อชื่อ ไฟล์หนึ่งมีหลายพันแถว)
+  const regHit = new Map<string, string>();
+  const fromRegistry = (emp: string) => {
+    if (!registry || !registry.length) return '';
+    if (!regHit.has(emp)) {
+      const s = suggestDoctor(emp, registry);
+      regHit.set(emp, s && s.level === 'STRONG' ? s.licNo : '');
+    }
+    return regHit.get(emp) || '';
+  };
+  const byAlias = (emp: string) =>
+    aliasMap[emp] || compactMap[compactName(emp)] || coreMap[coreName(emp)] || '';
+
   parsed.rows.forEach((r, k) => {
     const emp = normEmp(r.emp);
     if (!emp) return;
-    const isDoc = isDoctorName(emp);
+    // ไม่มีคำนำหน้าแพทย์เลย แต่ชื่อ-สกุลตรงกับแพทย์ในทะเบียน → ก็นับเป็นแพทย์
+    const isDoc = isDoctorName(emp) || !!byAlias(emp) || !!fromRegistry(emp);
     if (!isDoc) { rowsOther++; return; }
 
     const iso = toIsoDate(r.billDate);
     const fee = num(r.fee);
     const fp = hash([iso, r.docNo, emp, r.course, num(r.qty), fee].join('|')).substring(0, 16);
     fpCount[fp] = (fpCount[fp] || 0) + 1;
-    const licNo = aliasMap[emp] || compactMap[compactName(emp)] || coreMap[coreName(emp)] || '';
+    const licNo = byAlias(emp) || fromRegistry(emp);
     if (!licNo) {
       if (!unmatchedMap[emp]) unmatchedMap[emp] = { name: emp, count: 0, sum: 0 };
       unmatchedMap[emp].count++;
