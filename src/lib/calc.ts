@@ -109,6 +109,11 @@ export interface CalcCtx {
   schedStart?: string;
   schedEnd?: string;
   graceEffDate?: string;
+  /** จำนวนวันที่แพทย์ขึ้นเวรในเดือนนี้ รวมทุกสาขา (เลข ว. → วัน) — ใช้ตัดสินอัตราขั้นบันได */
+  monthDays?: Record<string, number>;
+  /** แพทย์พาร์ทไทม์ (อัตรากลาง) ขึ้นเวร ≥ tierDays วัน/เดือน → ได้ tierRate/ชม. (ประกาศ HRM-098/2569 ข้อ 4.1) */
+  tierRate?: unknown;
+  tierDays?: unknown;
 }
 
 export interface Issue {
@@ -166,6 +171,8 @@ export interface CalcResult {
 
 export interface PickedRate {
   rate: number; taxBase: string; taxRate: number; handMethod: string; id: string; ambiguous: boolean;
+  /** มาจากแถวอัตรากลาง (lic_no = '*') = แพทย์พาร์ทไทม์ที่ไม่มีอัตราตามสัญญา */
+  isDefault?: boolean;
 }
 
 /** เลข ว. ในทะเบียนอัตราบางแถวพิมพ์ "ว.56186" — ตัดตัวอักษรนำหน้าออกให้ตรงกับทะเบียนแพทย์ */
@@ -212,6 +219,7 @@ export function pickRate(
     handMethod: cellStr(top.handMethod) || 'SOURCE',
     id: cellStr(top.id),
     ambiguous: tie > 1,
+    isDefault: normLic(top.licNo) === '*',
   };
 }
 
@@ -361,12 +369,14 @@ export function signStatus(signs: SignRow[] | null | undefined, licNo: string, s
 }
 
 /* ------------------------- ชั่วโมงที่ใช้คิดค่าเวร -------------------------
- * นโยบายตั้งแต่ ต.ค. 2569 (ตามที่ HR ยืนยัน): **ไม่หักชั่วโมงการทำงานแพทย์**
- *  - เวรปกติ (SHIFT): ได้เต็มเวลามาตรฐานเสมอ (SCHED_START–SCHED_END เช่น 12:00–20:00 = 8 ชม.)
- *      · มาสาย / ออกก่อน / เวลาพัก → ไม่หัก
- *      · อยู่เกินเวลา (OT) > GRACE_MIN นาที → จ่ายเพิ่มตามจริง · ≤ GRACE_MIN ไม่คิด
- *      · มาก่อนเวลามาตรฐานไม่ได้เครดิตเพิ่ม
+ * ประกาศ HRM-098/2569 ข้อ 4.4 (มีผล 1 ก.ย. 2569)
+ *  - เวรปกติ (SHIFT) 12:00–20:00 = 8 ชม./วัน (ไม่หักเวลาพัก) · มาก่อนเวลาไม่ได้เครดิตเพิ่ม
+ *      · มาสาย       → > GRACE_MIN หักตามจริง · ≤ GRACE_MIN ไม่หัก  (12:16 = หัก 16 · 12:10 = 0)
+ *      · ออกก่อนเวลา → > GRACE_MIN หักตามจริง · ≤ GRACE_MIN ไม่คิด   (19:44 = หัก 16 · 19:46 = 0)
+ *      · อยู่เกิน (OT) ไม่สาย → > GRACE_MIN จ่ายตั้งแต่นาทีแรก · ≤ GRACE_MIN ไม่คิด (20:16 = 16 · 20:13 = 0)
+ *      · สาย + OT    → นำมาหักลบกันตามจริง ไม่ผ่อน    (12:10–20:20 = OT สุทธิ 10 น.)
  *  - เวรประเภทอื่น (ข้ามคืน / ประชุม / KOL): คิดตามเวลาเข้า–ออกจริง ไม่หักเวลาพัก
+ *      (ประชุม/KOL 09:00–12:00 = 3 ชม.)
  * ไฟล์ Excel ที่ส่งออกใช้ชั่วโมงชุดเดียวกันนี้ จึงตรงกับหน้าเว็บทุกบรรทัด
  * ------------------------------------------------------------------- */
 export function graceAdjust(
@@ -384,15 +394,32 @@ export function graceAdjust(
   const lateMin = Math.max(0, ti - schedStart);
   const earlyOut = Math.max(0, schedEnd - to);
   const otMin = Math.max(0, to - schedEnd);
-  const effOT = otMin > grace ? otMin : 0;
-  const dur = stdDur + effOT;
+  const effEarly = earlyOut > grace ? earlyOut : 0;
+  // สายแล้วอยู่เกิน → หักลบกันตามจริง (ทั้งสายและ OT ไม่ผ่อน)
+  // ไม่ได้ทั้งสองอย่าง → สาย/OT ต้องเกิน GRACE_MIN จึงคิด
+  const both = lateMin > 0 && otMin > 0;
+  const effLate = both || lateMin > grace ? lateMin : 0;
+  const effOT = both || otMin > grace ? otMin : 0;
+  const dur = Math.max(0, stdDur - effLate - effEarly + effOT);
 
   const notes: string[] = [];
-  if (lateMin > 0) notes.push(`สาย ${lateMin} น. (ไม่หัก)`);
-  if (earlyOut > 0) notes.push(`ออกก่อน ${earlyOut} น. (ไม่หัก)`);
+  if (lateMin > 0) notes.push(effLate ? `สาย หัก ${effLate} น.` : `สาย ${lateMin} น. (≤${grace} น. ไม่หัก)`);
+  if (earlyOut > 0) notes.push(effEarly ? `ออกก่อน หัก ${effEarly} น.` : `ออกก่อน ${earlyOut} น. (≤${grace} น. ไม่หัก)`);
   if (brkNote) notes.push(brkNote);
   if (otMin > 0) notes.push(effOT ? `OT จ่าย ${effOT} น.` : `OT ${otMin} น. (≤${grace} น. ไม่คิด)`);
   return { dur, note: notes.join(' · ') };
+}
+
+/** อัตราขั้นบันไดของแพทย์พาร์ทไทม์ (ประกาศ HRM-098/2569 ข้อ 4.1)
+ *  ใช้อัตรากลาง (700) อยู่ และขึ้นเวรรวมทุกสาขา ≥ tierDays วันในเดือนนั้น → tierRate (800)
+ *  แพทย์ที่มีอัตราตามสัญญาเฉพาะตัวไม่เข้าเงื่อนไขนี้ */
+export function tierRateFor(
+  ctx: Partial<CalcCtx>, licNo: string, isDefault: boolean, rate: number,
+): { rate: number; note: string } {
+  const hi = num(ctx.tierRate), minDays = num(ctx.tierDays);
+  const days = (ctx.monthDays || {})[licNo] || 0;
+  if (!isDefault || !hi || !minDays || hi <= rate || days < minDays) return { rate, note: '' };
+  return { rate: hi, note: `ขึ้นเวร ${days} วันในเดือนนี้ (≥ ${minDays} วัน) — อัตรา ${fmtMoney(hi)}/ชม. ตามประกาศ HRM-098/2569` };
 }
 
 /* ============================ เครื่องคำนวณ ============================ */
@@ -514,6 +541,7 @@ export function calcCore(ctx: CalcCtx): CalcResult {
       const date = toIsoDate(sh.workDate);
       let pick: PickedRate | null = pickRate(ctx.rates, lic, branch, date);
       let rateNote = '';
+      let fbIsDefault = false;
       if (!pick) {
         const fb = fallbackRate(ctx.rates, ctx.poolRates || [], ctx.defaultRate, lic, branch, date);
         if (!fb) {
@@ -524,12 +552,18 @@ export function calcCore(ctx: CalcCtx): CalcResult {
           return;
         }
         pick = fb;
+        fbIsDefault = fb.code === 'RATE_DEFAULT';
         rateNote = 'อัตราสำรอง ' + fmtMoney(fb.rate) + '/ชม. — ' + fb.reason;
         const gk = fb.code + '|' + fb.reason + '|' + fb.source;
         if (!fbGroups[gk]) fbGroups[gk] = { code: fb.code, text: fb.reason + ' → ใช้' + fb.source, dates: [] };
         fbGroups[gk].dates.push(date);
       }
       if (pick.ambiguous) issue('RATE_OVERLAP', lic, toThaiDate(date), date);
+      const tier = tierRateFor(ctx, lic, !!pick.isDefault || fbIsDefault, pick.rate);
+      if (tier.note) {
+        pick = { ...pick, rate: tier.rate };
+        rateNote = tier.note;
+      }
       if (rateUsed === null) { rateUsed = pick.rate; taxBase = pick.taxBase; taxRate = pick.taxRate; }
 
       const ti = toMinutes(sh.timeIn);

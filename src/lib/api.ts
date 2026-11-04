@@ -41,6 +41,8 @@ export interface Workspace {
   aliases: { alias: string; licNo: string; branch: string; confirmedBy: string; confirmedAt: string }[];
   imports: ImportLog[];
   history: { step: string; action: string; actor: string; at: string; note: string }[];
+  /** เลข ว. → จำนวนวันขึ้นเวรในเดือนนี้ รวมทุกสาขา */
+  monthDays?: Record<string, number>;
 }
 
 export type ImportMode = 'WEEK' | 'MONTH_END' | 'FULL';
@@ -209,8 +211,16 @@ export const api = {
 
   dashboard: (ym: string) => cached(`dash:${ym}`, () => rpc<Dash>('fee_dashboard', { p_ym: ym })),
 
+  /** รวมจำนวนวันขึ้นเวรของแพทย์ทุกสาขาในเดือนนั้นมาด้วย (ใช้ตัดสินอัตรา 800 ของพาร์ทไทม์)
+   *  ถ้ายังไม่ได้รัน SQL fee_doctor_month_days → ข้ามไป คำนวณแบบเดิม (ไม่มีขั้นบันได) */
   workspace: (branch: string, ym: string) =>
-    cached(`ws:${branch}:${ym}`, () => rpc<Workspace>('fee_workspace', { p_branch: branch, p_ym: ym })),
+    cached(`ws:${branch}:${ym}`, async () => {
+      const [ws, days] = await Promise.all([
+        rpc<Workspace>('fee_workspace', { p_branch: branch, p_ym: ym }),
+        rpc<Record<string, number>>('fee_doctor_month_days', { p_ym: ym }).catch(() => ({})),
+      ]);
+      return { ...ws, monthDays: days || {} };
+    }),
 
   doctorSummary: (ym: string) => rpc<unknown[]>('fee_doctor_summary', { p_ym: ym }),
 
@@ -235,6 +245,9 @@ export const api = {
       schedStart: config.SCHED_START || '12:00',
       schedEnd: config.SCHED_END || '20:00',
       graceEffDate: config.GRACE_EFFDATE || '2026-09-01',
+      monthDays: ws.monthDays || {},
+      tierRate: config.PT_TIER_RATE || 800,
+      tierDays: config.PT_TIER_DAYS || 12,
     };
   },
 
