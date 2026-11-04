@@ -37,9 +37,13 @@ const timeOf = (v: unknown): string => {
   return m === null ? '' : minutesToHHMM(m);
 };
 
-/** ชื่อที่ขึ้นต้นด้วยคำนำหน้าแพทย์เท่านั้นที่นับเข้ายอดแพทย์ */
-export const DOCTOR_PREFIX = /^(นพ\.|พญ\.|น\.พ\.|พ\.ญ\.|ทพ\.|ทพญ\.)/;
-export const isDoctorName = (s: string) => DOCTOR_PREFIX.test(('' + s).trim());
+/** ชื่อที่นับเข้ายอดแพทย์: ขึ้นต้นด้วยคำนำหน้าแพทย์ (ยอมให้เว้นวรรคหน้าจุด "นพ .")
+ *  หรือมีชื่อเล่น "(หมอ…)" — บางสาขาพิมพ์ "วรปรียา(หมอเม) ขำปลอด" ไม่มี พญ. นำหน้า */
+export const DOCTOR_PREFIX = /^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)\s*\./;
+export const isDoctorName = (s: string) => {
+  const t = ('' + s).trim();
+  return DOCTOR_PREFIX.test(t) || /^หมอ|\(\s*หมอ/.test(t);
+};
 export const normName = (s: unknown) => ('' + (s ?? '')).replace(/\s+/g, ' ').trim();
 /** ชื่อพนักงานในรายงาน MCS — บางสาขาพิมพ์ "นพ .ธีร์" (เว้นวรรคก่อนจุด) จนระบบมองไม่ออกว่าเป็นแพทย์
  *  แล้วข้ามแถวทิ้งทั้งหมด · แก้ให้เป็น "นพ.ธีร์" (แตะเฉพาะช่องว่างหน้าจุดของคำนำหน้าแพทย์) */
@@ -47,6 +51,12 @@ export const normEmp = (s: unknown) =>
   normName(s).replace(/^(ทพญ|ทพ|นพ|พญ)\s+\./, '$1.');
 /** เทียบชื่อแบบตัดช่องว่างทิ้งทั้งหมด — "นพ.ธีร์ (หมอไบร์ท)" = "นพ.ธีร์(หมอไบร์ท)" */
 const compactName = (s: string) => s.replace(/\s+/g, '');
+/** เหลือแค่ชื่อจริง+นามสกุล — ตัดคำนำหน้า ชื่อเล่นในวงเล็บ และช่องว่าง
+ *  "วรปรียา(หมอเม) ขำปลอด" = "พญ.วรปรียา (หมอเม) ขำปลอด" = "พญ.วรปรียา ขำปลอด" */
+const coreName = (s: string) => s
+  .replace(/^(นพ|พญ|น\.พ|พ\.ญ|ทพญ|ทพ)\s*\.\s*/, '')
+  .replace(/\([^)]*\)/g, '')
+  .replace(/\s+/g, '');
 
 /* ------------------------- รายงานค่าหัตถการ (ค่ามือ) ------------------------- */
 
@@ -142,9 +152,14 @@ export function toProcPayload(
   // ชื่อที่ยืนยันไว้แล้วแบบตัดช่องว่าง — ใช้เมื่อชื่อในไฟล์เว้นวรรคต่างจากที่ยืนยันไว้
   // ถ้าชื่อแบบตัดช่องว่างชี้ไปแพทย์มากกว่า 1 คน ไม่ใช้ (ไม่เดา)
   const compactMap: Record<string, string> = {};
+  const coreMap: Record<string, string> = {};
+  const put = (m: Record<string, string>, k: string, lic: string) => {
+    if (!k) return;
+    m[k] = m[k] === undefined || m[k] === lic ? lic : '';
+  };
   Object.entries(aliasMap).forEach(([a, lic]) => {
-    const k = compactName(normEmp(a));
-    compactMap[k] = compactMap[k] === undefined || compactMap[k] === lic ? lic : '';
+    put(compactMap, compactName(normEmp(a)), lic);
+    put(coreMap, coreName(normEmp(a)), lic);
   });
 
   parsed.rows.forEach((r, k) => {
@@ -157,7 +172,7 @@ export function toProcPayload(
     const fee = num(r.fee);
     const fp = hash([iso, r.docNo, emp, r.course, num(r.qty), fee].join('|')).substring(0, 16);
     fpCount[fp] = (fpCount[fp] || 0) + 1;
-    const licNo = aliasMap[emp] || compactMap[compactName(emp)] || '';
+    const licNo = aliasMap[emp] || compactMap[compactName(emp)] || coreMap[coreName(emp)] || '';
     if (!licNo) {
       if (!unmatchedMap[emp]) unmatchedMap[emp] = { name: emp, count: 0, sum: 0 };
       unmatchedMap[emp].count++;
