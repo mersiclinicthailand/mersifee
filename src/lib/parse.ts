@@ -41,6 +41,12 @@ const timeOf = (v: unknown): string => {
 export const DOCTOR_PREFIX = /^(นพ\.|พญ\.|น\.พ\.|พ\.ญ\.|ทพ\.|ทพญ\.)/;
 export const isDoctorName = (s: string) => DOCTOR_PREFIX.test(('' + s).trim());
 export const normName = (s: unknown) => ('' + (s ?? '')).replace(/\s+/g, ' ').trim();
+/** ชื่อพนักงานในรายงาน MCS — บางสาขาพิมพ์ "นพ .ธีร์" (เว้นวรรคก่อนจุด) จนระบบมองไม่ออกว่าเป็นแพทย์
+ *  แล้วข้ามแถวทิ้งทั้งหมด · แก้ให้เป็น "นพ.ธีร์" (แตะเฉพาะช่องว่างหน้าจุดของคำนำหน้าแพทย์) */
+export const normEmp = (s: unknown) =>
+  normName(s).replace(/^(ทพญ|ทพ|นพ|พญ)\s+\./, '$1.');
+/** เทียบชื่อแบบตัดช่องว่างทิ้งทั้งหมด — "นพ.ธีร์ (หมอไบร์ท)" = "นพ.ธีร์(หมอไบร์ท)" */
+const compactName = (s: string) => s.replace(/\s+/g, '');
 
 /* ------------------------- รายงานค่าหัตถการ (ค่ามือ) ------------------------- */
 
@@ -87,7 +93,7 @@ export async function parseProcFile(file: File): Promise<ProcParsed> {
       seq: rr[C.seq] as number,
       billDate: cellText(rr[C.date]),
       hn: cellText(rr[C.hn]),
-      emp: normName(cellText(rr[C.emp])),
+      emp: normEmp(cellText(rr[C.emp])),
       course: cellText(rr[C.course]),
       qty: Number(rr[C.qty]) || 0,
       docNo: cellText(rr[C.doc]),
@@ -133,9 +139,16 @@ export function toProcPayload(
   const unmatchedMap: Record<string, { name: string; count: number; sum: number }> = {};
   const fpCount: Record<string, number> = {};
   let rowsOther = 0;
+  // ชื่อที่ยืนยันไว้แล้วแบบตัดช่องว่าง — ใช้เมื่อชื่อในไฟล์เว้นวรรคต่างจากที่ยืนยันไว้
+  // ถ้าชื่อแบบตัดช่องว่างชี้ไปแพทย์มากกว่า 1 คน ไม่ใช้ (ไม่เดา)
+  const compactMap: Record<string, string> = {};
+  Object.entries(aliasMap).forEach(([a, lic]) => {
+    const k = compactName(normEmp(a));
+    compactMap[k] = compactMap[k] === undefined || compactMap[k] === lic ? lic : '';
+  });
 
   parsed.rows.forEach((r, k) => {
-    const emp = normName(r.emp);
+    const emp = normEmp(r.emp);
     if (!emp) return;
     const isDoc = isDoctorName(emp);
     if (!isDoc) { rowsOther++; return; }
@@ -144,7 +157,7 @@ export function toProcPayload(
     const fee = num(r.fee);
     const fp = hash([iso, r.docNo, emp, r.course, num(r.qty), fee].join('|')).substring(0, 16);
     fpCount[fp] = (fpCount[fp] || 0) + 1;
-    const licNo = aliasMap[emp] || '';
+    const licNo = aliasMap[emp] || compactMap[compactName(emp)] || '';
     if (!licNo) {
       if (!unmatchedMap[emp]) unmatchedMap[emp] = { name: emp, count: 0, sum: 0 };
       unmatchedMap[emp].count++;
