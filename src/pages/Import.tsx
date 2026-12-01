@@ -403,7 +403,7 @@ export default function Import({ scope }: { scope: Scope }) {
         {/* ---------- รายงานค่าหัตถการ ---------- */}
         <Card title="① รายงานค่าหัตถการ (ค่ามือ)">
           <p className="muted" style={{ marginTop: 0 }}>
-            ไฟล์ที่ส่งออกจากระบบ MCS · อ่านในเบราว์เซอร์ ไฟล์ต้นฉบับไม่ถูกอัปโหลดขึ้นเซิร์ฟเวอร์
+            รายงานการปฏิบัติงานแพทย์ DF / COM หรือไฟล์รูปแบบเดิมจากระบบ MCS · อ่านในเบราว์เซอร์ ไฟล์ต้นฉบับไม่ถูกอัปโหลดขึ้นเซิร์ฟเวอร์
           </p>
           <input
             type="file" accept=".xlsx,.xls" disabled={busy || locked}
