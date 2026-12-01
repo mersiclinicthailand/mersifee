@@ -14,12 +14,10 @@ export interface TabDef {
   label: string;
   /** ค่าเริ่มต้นตามบทบาท — ใช้เมื่อ IT ยังไม่ได้กำหนดสิทธิ์รายบุคคล */
   show?: (role: string) => boolean;
-  /** แท็บที่ปิดไม่ได้ (ไม่งั้นผู้ใช้จะเข้าระบบมาแล้วไม่เห็นอะไรเลย) */
-  always?: boolean;
 }
 
 export const TABS: TabDef[] = [
-  { to: '/',          label: 'ภาพรวม',      always: true },
+  { to: '/',          label: 'ภาพรวม' },
   // HR/บัญชีนำเข้าทั้งเดือนเพื่อตรวจทาน · พนักงานสาขานำเข้ารายวันที่หน้า "ลงเวลา" แทน
   { to: '/import',    label: 'นำเข้าข้อมูล', show: (r) => ['admin', 'hr', 'acct', 'it'].includes(r) },
   { to: '/roster',    label: 'ตารางแพทย์' },
@@ -39,7 +37,6 @@ export const TABS: TabDef[] = [
 /** แท็บที่ผู้ใช้คนนี้เห็นได้จริง */
 export function visibleTabs(role: string, tabs?: string[] | null): TabDef[] {
   return TABS.filter((t) => {
-    if (t.always) return true;
     if (tabs && tabs.length) return tabs.includes(t.to);  // IT กำหนดเอง
     if (tabs && !tabs.length) return false;               // กำหนดเป็น "ไม่เห็นเลย"
     return !t.show || t.show(role);                       // ค่าเริ่มต้นตามบทบาท

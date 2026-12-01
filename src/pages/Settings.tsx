@@ -320,10 +320,10 @@ export default function Settings() {
                                   style={{ display: 'flex', alignItems: 'center', gap: 5 }}
                                 >
                                   <input type="checkbox" checked={on}
-                                    disabled={busy || t.always}
+                                    disabled={busy}
                                     onChange={(e) => toggleTab(s, t.to, e.target.checked)}
                                   />
-                                  {t.label}{t.always && <span className="muted"> (ปิดไม่ได้)</span>}
+                                  {t.label}
                                 </label>
                               );
                             })}

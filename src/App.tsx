@@ -77,10 +77,14 @@ export default function App() {
 
   const tabs = visibleTabs(boot.me.role, boot.me.tabs);
   const allowed = new Set(tabs.map((t) => t.to));
-  /** เข้า URL ตรง ๆ ของแท็บที่ไม่มีสิทธิ์ → เด้งกลับหน้าแรก
+  /** เข้า URL ตรง ๆ ของแท็บที่ไม่มีสิทธิ์ → เด้งไปแท็บแรกที่เห็นได้
    *  (เป็นแค่การกันเข้าหน้าจอ สิทธิ์จริงบังคับที่ฐานข้อมูลอยู่แล้ว) */
-  const guard = (to: string, el: React.ReactElement) =>
-    (allowed.has(to) ? el : <Navigate to="/" replace />);
+  const home = tabs[0]?.to;
+  const guard = (to: string, el: React.ReactElement) => {
+    if (allowed.has(to)) return el;
+    if (home) return <Navigate to={home} replace />;
+    return <div className="card">บัญชีนี้ยังไม่ได้เปิดแท็บใดเลย — ติดต่อผู้ดูแลระบบ (IT)</div>;
+  };
 
   return (
     <div className="shell">
@@ -116,7 +120,7 @@ export default function App() {
       <main>
         <Suspense fallback={<div className="card"><Skeleton rows={4} /></div>}>
           <Routes location={loc}>
-            <Route path="/"          element={<Dashboard scope={scope} />} />
+            <Route path="/"          element={guard('/', <Dashboard scope={scope} />)} />
             <Route path="/import"    element={guard('/import', <Import scope={scope} />)} />
             <Route path="/roster"    element={guard('/roster', <Roster scope={scope} />)} />
             <Route path="/nurse"     element={guard('/nurse', <NurseRoster scope={scope} />)} />
