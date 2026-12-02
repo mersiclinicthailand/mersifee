@@ -63,6 +63,9 @@ export default function Roster({ scope }: { scope: Scope }) {
 
   const role = boot?.me.role;
   const mayEdit = ['admin', 'hr', 'acct', 'it'].includes(role || '');
+  /** พนักงานสาขาดูได้เฉพาะปฏิทินของสาขาตัวเอง — ไม่เห็นตารางรวมทุกสาขา */
+  const canGrid = role !== 'branch';
+  const shown = canGrid ? view : 'cal';
 
   const load = () => {
     setData(null);
@@ -172,13 +175,15 @@ export default function Roster({ scope }: { scope: Scope }) {
   return (
     <>
       <div className="row" style={{ marginBottom: 12 }}>
-        <div className="seg">
-          <button className={view === 'cal' ? 'on' : ''} onClick={() => setView('cal')}>ปฏิทิน</button>
-          <button className={view === 'grid' ? 'on' : ''} onClick={() => setView('grid')}>ตารางรวม</button>
-        </div>
+        {canGrid && (
+          <div className="seg">
+            <button className={shown === 'cal' ? 'on' : ''} onClick={() => setView('cal')}>ปฏิทิน</button>
+            <button className={shown === 'grid' ? 'on' : ''} onClick={() => setView('grid')}>ตารางรวม</button>
+          </div>
+        )}
         <BranchMonthPicker
           branches={boot?.branches || []} branch={scope.branch} ym={scope.ym}
-          onBranch={scope.setBranch} onYm={scope.setYm} hideBranch={view === 'grid'}
+          onBranch={scope.setBranch} onYm={scope.setYm} hideBranch={shown === 'grid'}
         />
         <div className="spacer" />
         {mayEdit && (data?.rows || []).some((r) => !r.licNo) && (
@@ -272,7 +277,7 @@ export default function Roster({ scope }: { scope: Scope }) {
       )}
 
       {/* ---------------------------- ปฏิทิน ---------------------------- */}
-      {view === 'cal' && (
+      {shown === 'cal' && (
         <Card
           title={<>{TH_MONTH[Number(scope.ym.split('-')[1]) - 1]} {Number(scope.ym.split('-')[0]) + 543}
             <span className="muted" style={{ fontWeight: 400 }}> · {scope.branch} {branchName(scope.branch)}</span></>}
@@ -323,7 +328,7 @@ export default function Roster({ scope }: { scope: Scope }) {
       )}
 
       {/* --------------------------- ตารางรวม --------------------------- */}
-      {view === 'grid' && (
+      {shown === 'grid' && (
         <Card title={<>ตารางรวมทุกสาขา · <YmLabel ym={scope.ym} /></>}
           right={<span className="muted">{mayEdit ? 'คลิกช่องเพื่อแก้' : 'ดูอย่างเดียว'}</span>}>
           {!data ? <Skeleton rows={6} /> : data.rows.length === 0 ? (
